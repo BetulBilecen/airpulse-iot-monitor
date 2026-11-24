@@ -1,28 +1,32 @@
-# MQTT - Mosquitto
+# MQTT Broker (Mosquitto)
 
-Bu klasör, SER-AI IoT projesinde MQTT mesajlaşma altyapısının kullanımını açıklar.
+The ESP32 node publishes sensor readings to a Mosquitto broker, and the web server subscribes to them.
 
-## Kullanılan Teknolojiler
+## Topics
 
-- MQTT
-- Eclipse Mosquitto
+| Topic | Payload | Notes |
+|---|---|---|
+| `air-pulse/sensor/data` | JSON | Sent every 60 s |
+| `air-pulse/sensor/status` | `online` / `offline` | Retained, uses MQTT Last Will |
 
-## MQTT Topic
+## Running the broker
 
-`serai_mqtt/sensor/data`
+1. Copy `mosquitto.conf` to a folder of your choice.
+2. Start Mosquitto with the config file:
 
-## Görev
+   ```
+   mosquitto.exe -c mosquitto.conf -v
+   ```
 
-ESP32 üzerinden gönderilen sensör verileri, Mosquitto broker aracılığıyla MQTT abonelerine iletilir. Mesajlar JSON formatında görüntülenebilir.
+3. Allow port 1883 in your firewall (Windows, run as administrator):
 
-## Mesajları Terminalde Görüntüleme
+   ```
+   netsh advfirewall firewall add rule name="Mosquitto" dir=in action=allow protocol=TCP localport=1883
+   ```
 
-```bash
-mosquitto_sub -h localhost -p 1883 -t "serai_mqtt/sensor/data" -v
-```
+4. Set `MQTT_SERVER` in `firmware/secrets.h` to your computer's local IP address (`ipconfig`).
 
-Bu komut, yerel bilgisayarda çalışan broker üzerinden ilgili topic'e gelen mesajları görüntülemek için kullanılır.
+## Notes
 
-## Not
-
-Mosquitto ayrı bir yazılım olarak kurulur ve çalıştırılır. Bu klasör, projeye ait MQTT dokümantasyonunu içerir.
+- Without a `listener` line, Mosquitto 2.x only accepts connections from the same machine.
+- `allow_anonymous true` is for local development only. Enable authentication before exposing the broker to a network you do not control.

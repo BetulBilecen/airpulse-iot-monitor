@@ -8,10 +8,19 @@ const Database = require('better-sqlite3');
 const bcrypt = require('bcryptjs');
 
 const env = process.env;
-const DATA_TOPIC = 'serai_mqtt/sensor/data';
-const STATUS_TOPIC = 'serai_mqtt/sensor/status';
+
+// Zorunlu ayarlar .env dosyasında yoksa sunucu başlamaz (varsayılan parola ile açılmasın)
+for (const k of ['SESSION_SECRET', 'WEB_USER', 'WEB_PASS']) {
+  if (!env[k]) {
+    console.error(`.env dosyasında ${k} tanımlı değil, sunucu başlatılamadı.`);
+    process.exit(1);
+  }
+}
+
+const DATA_TOPIC = 'air-pulse/sensor/data';
+const STATUS_TOPIC = 'air-pulse/sensor/status';
 const FIELDS = [
-  'ornek_id', 'saniye_t', 'gonderim_sayaci',
+  'oturum_id', 'saniye_t', 'gonderim_sayaci',
   'mq3', 'mq4', 'mq135',
   'mq3_filtered', 'mq4_filtered', 'mq135_filtered',
   'mq3_delta', 'mq4_delta', 'mq135_delta', 'gas_delta',
@@ -19,25 +28,33 @@ const FIELDS = [
 ];
 
 // ---------- Veritabanı ----------
-const db = new Database(path.join(__dirname, 'serai.db'));
+const db = new Database(path.join(__dirname, 'airpulse.db'));
 db.exec(`
   CREATE TABLE IF NOT EXISTS readings (
     id INTEGER PRIMARY KEY, ts INTEGER NOT NULL,
     ${FIELDS.map(f => f + ' REAL').join(', ')}
   );
-  CREATE INDEX IF NOT EXISTS idx_ts ON readings(ts);
-  CREATE INDEX IF NOT EXISTS idx_ornek ON readings(ornek_id);
 `);
+// Eski veritabanını yeni kolon adına taşı (veriler korunur)
+const kolonlar = db.prepare('PRAGMA table_info(readings)').all().map(c => c.name);
+if (kolonlar.includes('ornek_id') && !kolonlar.includes('oturum_id')) {
+  db.exec('DROP INDEX IF EXISTS idx_ornek; ALTER TABLE readings RENAME COLUMN ornek_id TO oturum_id;');
+}
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_ts ON readings(ts);
+  CREATE INDEX IF NOT EXISTS idx_oturum ON readings(oturum_id);
+`);
+
 const insert = db.prepare(
   `INSERT INTO readings (ts, ${FIELDS.join(', ')}) VALUES (@ts, ${FIELDS.map(f => '@' + f).join(', ')})`
 );
 
-function query({ from, to, ornek_id }) {
+function query({ from, to, oturum_id }) {
   let sql = 'SELECT * FROM readings WHERE 1=1';
   const p = {};
   if (from) { sql += ' AND ts >= @from'; p.from = +from; }
   if (to) { sql += ' AND ts <= @to'; p.to = +to; }
-  if (ornek_id) { sql += ' AND ornek_id = @ornek_id'; p.ornek_id = +ornek_id; }
+  if (oturum_id) { sql += ' AND oturum_id = @oturum_id'; p.oturum_id = +oturum_id; }
   return db.prepare(sql + ' ORDER BY ts').all(p);
 }
 
@@ -45,11 +62,22 @@ function query({ from, to, ornek_id }) {
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server);
+
+// Kütüphaneler npm paketlerinden yerel olarak sunulur (internet/CDN gerekmez).
+// Giriş sayfası da yazı tipini yükleyebilsin diye bu yollar giriş kontrolünün dışında.
+const nm = p => path.join(__dirname, 'node_modules', p);
+app.use('/vendor/chart.js',    express.static(nm('chart.js/dist')));
+app.use('/vendor/echarts',     express.static(nm('echarts/dist')));
+app.use('/vendor/d3',          express.static(nm('d3/dist')));
+app.use('/vendor/topojson',    express.static(nm('topojson-client/dist')));
+app.use('/vendor/world-atlas', express.static(nm('world-atlas')));
+app.use('/vendor/fonts',       express.static(nm('@fontsource/bricolage-grotesque')));
+
 const sessionMw = session({
-  secret: env.SESSION_SECRET || 'degistir',
+  secret: env.SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
-  cookie: { maxAge: 24 * 60 * 60 * 1000 }
+  cookie: { maxAge: 24 * 60 * 60 * 1000, sameSite: 'lax' }
 });
 app.use(express.urlencoded({ extended: false }));
 app.use(sessionMw);
@@ -57,8 +85,8 @@ io.engine.use(sessionMw);
 io.use((socket, next) =>
   socket.request.session?.user ? next() : next(new Error('yetkisiz')));
 
-const USER = env.WEB_USER || 'admin';
-const HASH = bcrypt.hashSync(env.WEB_PASS || 'degistir-bunu', 10);
+const USER = env.WEB_USER;
+const HASH = bcrypt.hashSync(env.WEB_PASS, 10);
 const auth = (req, res, next) =>
   req.session.user ? next()
     : req.originalUrl.startsWith('/api') ? res.sendStatus(401) : res.redirect('/login');
@@ -79,7 +107,7 @@ app.get('/', auth, (req, res) => res.sendFile(path.join(__dirname, 'views', 'ind
 app.get('/api/readings', auth, (req, res) => res.json(query(req.query)));
 
 app.get('/api/export.json', auth, (req, res) => {
-  res.attachment('serai.json');
+  res.attachment('air-pulse.json');
   res.json(query(req.query));
 });
 
@@ -90,7 +118,7 @@ app.get('/api/export.csv', auth, (req, res) => {
   for (const r of rows) {
     lines.push([new Date(r.ts).toISOString(), ...FIELDS.map(f => r[f] ?? '')].join(sep));
   }
-  res.type('text/csv').attachment('serai.csv').send('\uFEFF' + lines.join('\n'));
+  res.type('text/csv').attachment('air-pulse.csv').send('\uFEFF' + lines.join('\n'));
 });
 
 // ---------- MQTT ----------
@@ -113,9 +141,14 @@ client.on('message', (topic, buf) => {
   }
   let d;
   try { d = JSON.parse(text); } catch { return console.warn('Geçersiz JSON alındı. Gelen bozuk veri:', text); }
+  if (!d || typeof d !== 'object') return console.warn('Beklenmeyen veri biçimi:', text);
   const row = { ts: Date.now() };
   for (const f of FIELDS) row[f] = typeof d[f] === 'boolean' ? +d[f] : (d[f] ?? null);
-  insert.run(row);
+  try {
+    insert.run(row);
+  } catch (e) {
+    return console.error('Veritabanına yazılamadı:', e.message);
+  }
   lastSeen = row.ts;
   io.emit('reading', row);
 });

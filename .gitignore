@@ -6,10 +6,13 @@
 **/.env
 
 # Yerel veritabanı
-**/serai.db
+.db
 
 # IDE ve işletim sistemi dosyaları
 **/.idea/
 **/.vscode/
 .DS_Store
 Thumbs.db
+
+firmware/secrets.h
+*.db

@@ -2,14 +2,19 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1"> <!-- mobil web ekran boyutunu ayarla -->
 <title>Ortam Havası Paneli</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
-<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+
+<!-- Yerel Yazı Tipleri (Google Fonts yerine) -->
+<link rel="stylesheet" href="/vendor/fonts/400.css">
+<link rel="stylesheet" href="/vendor/fonts/600.css">
+<link rel="stylesheet" href="/vendor/fonts/700.css">
+
+<!-- Yerel Kütüphaneler (CDN yerine) -->
+<script src="/vendor/chart.js/chart.umd.js"></script> <!-- Gaz sensörlerinin ham veri ve değişim (sütun/çizgi) grafiklerini çizdiren kütüphane -->
+<script src="/vendor/echarts/echarts.min.js"></script> <!-- Sıcaklık ve nemin detaylı, yakınlaştırılabilir (zoom) zaman grafiğini çizen kütüphane -->
+<script src="/vendor/d3/d3.min.js"></script>
+<script src="/vendor/topojson/topojson-client.min.js"></script>
 <script src="/socket.io/socket.io.js"></script>
 <style>
 :root{--bg:#e1f3e5;--paper:#fbfcfb;--ink:#14332d;--muted:#5f7770;--line:#c9e4d0;--on:#1f9d55;--off:#d33c3c}
@@ -38,7 +43,7 @@ h1{margin:0;font-size:clamp(28px,5vw,44px);font-weight:700;letter-spacing:-.03em
 .acts a:hover,.seg button:hover{border-color:var(--ink)}
 :focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .now{display:grid;grid-template-columns:repeat(6,1fr);gap:14px}
-@media(max-width:1000px){.now{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:1100px){.now{grid-template-columns:repeat(3,1fr)}}
 @media(max-width:560px){.now{grid-template-columns:repeat(2,1fr)}}
 .now div{background:var(--paper);border:1px solid var(--line);border-radius:18px;padding:18px 20px}
 .now small{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:var(--muted);font-size:13px}
@@ -91,18 +96,31 @@ h1{margin:0;font-size:clamp(28px,5vw,44px);font-weight:700;letter-spacing:-.03em
 
   <div class="grid">
     <div class="box wide"><h3><svg viewBox="0 0 24 24" style="--ic:#d9485f"><path d="M14 4v10.5a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>Ortam</h3><p>Sıcaklık (sol) ve nem (sağ). Alttaki şeritle istediğin aralığa yaklaş.</p><div id="c3" style="height:360px"></div></div>
-    <div class="box"><h3><svg viewBox="0 0 24 24" style="--ic:#1d8f84"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Başlangıca göre değişim</h3><p>Şu anki değerin kontrol değerinden sapması (yüzde)</p><canvas id="c2"></canvas></div>
-    <div class="box"><h3><svg viewBox="0 0 24 24" style="--ic:#6b4fc4"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>Gaz sensörleri</h3><p>MQ3, MQ4 ve MQ135 ham değerleri</p><canvas id="c1"></canvas></div>
+    <div class="box"><h3><svg viewBox="0 0 24 24" style="--ic:#1d8f84"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>Başlangıca göre değişim</h3><p>Şu anki değerin başlangıç değerinden sapması (yüzde)</p><canvas id="c2"></canvas></div>
+    <div class="box"><h3><svg viewBox="0 0 24 24" style="--ic:#6b4fc4"><path d="M17.7 7.7a2.5 2.5 0 1 1 1.8 4.3H2"/><path d="M9.6 4.6A2 2 0 1 1 11 8H2"/><path d="M12.6 19.4A2 2 0 1 0 14 16H2"/></svg>Havadaki gazlar</h3><p>Temizlik/alkol, doğalgaz ve hava kalitesi sensörlerinin ham değerleri</p><canvas id="c1"></canvas></div>
   </div>
 </div>
 <script>
 const MAX = 2000;
 const COL = {mq3:'#e08a1e', mq4:'#1d8f84', mq135:'#6b4fc4', mq3_delta:'#e08a1e', mq4_delta:'#1d8f84',
   mq135_delta:'#6b4fc4', gas_delta:'#d9485f', temperature:'#d9485f', humidity:'#2f7fd1', gas_resistance:'#1d8f84'};
-const NOW = [['mq3','MQ3','',0],['mq4','MQ4','',0],['mq135','MQ135','',0],
-  ['temperature','Sıcaklık','°C',1],['humidity','Nem','%',1],['gas_resistance','Gaz direnci','kΩ',1]];
+
+// Kullanıcıya gösterilen adlar ve açıklamalar (ileride çeviri için tek yerde)
+const LABEL = {
+  mq3:   { kisa: 'Kimyasal / alkol', uzun: 'Uçucu kimyasallar / alkol buharı',
+           ipucu: 'Kolonya, dezenfektan, cam silici, parfüm ve mutfaktaki alkol buharlarına tepki verir.' },
+  mq4:   { kisa: 'Doğalgaz', uzun: 'Doğalgaz / metan',
+           ipucu: 'Ocak, kombi veya tesisattan sızabilecek metan ve doğalgaza tepki verir. Gösterge amaçlıdır, gaz alarmı yerine geçmez.' },
+  mq135: { kisa: 'Hava kalitesi', uzun: 'Hava kalitesi (havasızlık)',
+           ipucu: 'Soluk, sigara ve yemek dumanı, boya veya mobilyadan çıkan gazlar ve amonyağa tepki verir. Yükselirse pencereyi açma zamanı.' },
+  gas_resistance: { kisa: 'Gaz direnci', uzun: 'Gaz direnci',
+           ipucu: 'Düşük değer: havada daha fazla koku/gaz var. Yüksek değer: hava daha temiz.' }
+};
+
+const NOW = [['mq3',LABEL.mq3.kisa,'',0],['mq4',LABEL.mq4.kisa,'',0],['mq135',LABEL.mq135.kisa,'',0],
+  ['temperature','Sıcaklık','°C',1],['humidity','Nem','%',1],['gas_resistance',LABEL.gas_resistance.kisa,'kΩ',1]];
 document.getElementById('now').innerHTML = NOW.map(([k,n,u]) =>
-  `<div style="--c:${COL[k]}" title="${k=='gas_resistance'?'Düşük değer: havada daha fazla koku/gaz var. Yüksek değer: hava daha temiz.':''}"><small>${n}</small><b data-k="${k}">-</b><i>${u}</i></div>`).join('');
+  `<div style="--c:${COL[k]}" title="${LABEL[k] ? LABEL[k].ipucu : ''}"><small>${n}</small><b data-k="${k}">-</b><i>${u}</i></div>`).join('');
 
 Chart.defaults.color = '#5f7770';
 Chart.defaults.font.family = "'Bricolage Grotesque',system-ui,sans-serif";
@@ -124,7 +142,7 @@ const timeOpts = (scales = {}) => ({
 
 // Gaz sensörleri: yumuşak alan grafiği, son değerde nokta
 const gaz = new Chart(document.getElementById('c1'), { type: 'line',
-  data: { labels: [], datasets: [line('mq3', 'MQ3'), line('mq4', 'MQ4'), line('mq135', 'MQ135')] },
+  data: { labels: [], datasets: [line('mq3', LABEL.mq3.uzun), line('mq4', LABEL.mq4.uzun), line('mq135', LABEL.mq135.uzun)] },
   options: timeOpts() });
 
 // Ortam: ECharts, yumuşak alan grafiği + alttaki yakınlaştırma şeridi
@@ -162,7 +180,7 @@ const ortam = { ts: true,
 const charts = [gaz, ortam];
 
 // Değişim: şu anki sapma, yatay sütunlar (yüzde)
-const DK = [['mq3_delta','MQ3'],['mq4_delta','MQ4'],['mq135_delta','MQ135'],['gas_delta','Gaz direnci']];
+const DK = [['mq3_delta',LABEL.mq3.kisa],['mq4_delta',LABEL.mq4.kisa],['mq135_delta',LABEL.mq135.kisa],['gas_delta',LABEL.gas_resistance.kisa]];
 const degisim = new Chart(document.getElementById('c2'), { type: 'bar',
   data: { labels: DK.map(x => x[1]), datasets: [{ data: [0,0,0,0], backgroundColor: DK.map(x => COL[x[0]]),
     borderRadius: 8, barThickness: 22 }] },
@@ -215,8 +233,7 @@ const dc = document.getElementById('dunya'), g = dc.getContext('2d'), W = 300, R
 const proj = d3.geoOrthographic().scale(R).translate([C, C]).clipAngle(90);
 const yol = d3.geoPath(proj, g);
 const hareketAz = matchMedia('(prefers-reduced-motion: reduce)').matches;
-fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/land-110m.json').then(r => r.json())
-  .then(t => { kara = topojson.feature(t, t.objects.land); }).catch(() => {});
+fetch('/vendor/world-atlas/land-110m.json').then(r => r.json())  .then(t => { kara = topojson.feature(t, t.objects.land); }).catch(() => {});
 function ciz() {
   gosterT += (hedefT - gosterT) * 0.04;          // renk yumuşakça değişsin
   const renk = okyanus(gosterT);
@@ -236,17 +253,50 @@ function ciz() {
 }
 ciz();
 
-let aralik = 60;
+// Uzun aralıklarda noktaları seyrelt, ama her dilimin en düşük ve en yüksek değerini koru
+// (doğalgaz gibi kısa süren sıçramalar grafikten kaybolmasın)
+const TEPE_ANAHTAR = ['mq3', 'mq4', 'mq135', 'temperature', 'humidity'];
+function seyrelt(rows) {
+  if (rows.length <= MAX) return rows;
+  const dilimSayisi = Math.floor((MAX - 1) / (TEPE_ANAHTAR.length * 2));
+  const boyut = Math.ceil(rows.length / dilimSayisi);
+  const secilen = new Set([rows.length - 1]);   // en son ölçüm her zaman kalsın
+  for (let bas = 0; bas < rows.length; bas += boyut) {
+    const son = Math.min(bas + boyut, rows.length);
+    for (const k of TEPE_ANAHTAR) {
+      let mn = -1, mx = -1;
+      for (let i = bas; i < son; i++) {
+        const v = rows[i][k];
+        if (v == null) continue;
+        if (mn < 0 || v < rows[mn][k]) mn = i;
+        if (mx < 0 || v > rows[mx][k]) mx = i;
+      }
+      if (mn >= 0) { secilen.add(mn); secilen.add(mx); }
+    }
+  }
+  return [...secilen].sort((a, b) => a - b).map(i => rows[i]);
+}
+
+let aralik = 60, tekrar = null;
 async function yukle() {
+  clearTimeout(tekrar);
   const from = aralik ? Date.now() - aralik * 60000 : 0;
-  const rows = await (await fetch('/api/readings?from=' + from)).json();
-  const step = Math.ceil(rows.length / MAX) || 1;
-  for (const c of charts) { c.data.labels = []; c.data.datasets.forEach(d => d.data = []); }
-  rows.filter((_, i) => i % step == 0).forEach(push);
-  charts.forEach(c => c.update());
-  if (rows.length) goster(rows.at(-1));
   csv.href = '/api/export.csv?from=' + from;
   json.href = '/api/export.json?from=' + from;
+  try {
+    const res = await fetch('/api/readings?from=' + from);
+    // Oturum süresi dolduysa sunucu giriş sayfasına yönlendirir
+    if (res.status === 401 || res.redirected) { location.reload(); return; }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = await res.json();
+    for (const c of charts) { c.data.labels = []; c.data.datasets.forEach(d => d.data = []); }
+    seyrelt(rows).forEach(push);
+    charts.forEach(c => c.update());
+    if (rows.length) goster(rows.at(-1));
+  } catch (e) {
+    guncel.textContent = 'Veriler yüklenemedi, 10 saniye sonra tekrar denenecek';
+    tekrar = setTimeout(yukle, 10000);
+  }
 }
 seg.onclick = e => {
   const b = e.target.closest('button'); if (!b) return;
